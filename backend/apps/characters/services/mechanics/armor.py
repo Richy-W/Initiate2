@@ -23,12 +23,13 @@ def _evaluate_formula(formula: str, dexterity_score: int) -> int:
     if 'dex' in cleaned:
         replaced = cleaned.replace('dex', str(dex_mod))
         if re.fullmatch(r'[0-9+\-]+', replaced):
-            parts = re.split(r'(?=[+\-])', replaced)
-            total = 0
-            for part in parts:
-                if part:
-                    total += int(part)
-            return total
+            terms = re.findall(r'[+\-]*\d+', replaced)
+            if terms and ''.join(terms) == replaced:
+                total = 0
+                for term in terms:
+                    sign = -1 if term.count('-') % 2 else 1
+                    total += sign * int(term.lstrip('+-'))
+                return total
 
     return 10 + dex_mod
 
@@ -38,6 +39,7 @@ def resolve_natural_armor(
     base_armor_class: int,
     wearing_armor: bool,
     has_shield: bool,
+    shield_bonus: int = 0,
 ) -> dict:
     selected = {
         'armor_class': int(base_armor_class),
@@ -61,6 +63,8 @@ def resolve_natural_armor(
             break
 
         computed = _evaluate_formula(profile.formula, character.total_dexterity)
+        if has_shield:
+            computed += int(shield_bonus)
         if computed > selected['armor_class']:
             selected = {
                 'armor_class': computed,

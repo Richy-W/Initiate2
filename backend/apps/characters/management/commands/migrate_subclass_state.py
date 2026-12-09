@@ -1,6 +1,13 @@
 from django.core.management.base import BaseCommand
 
 from apps.characters.models import Character, CharacterSubclassState
+from apps.characters.services.mechanics.subclass import (
+    find_subclass_definition,
+    load_class_content,
+    subclass_slug_for,
+    validate_subclass_definition,
+    validate_subclass_timing,
+)
 
 
 class Command(BaseCommand):
@@ -22,8 +29,10 @@ class Command(BaseCommand):
         ).select_related('character_class')
 
         for character in characters_missing_state:
-            class_slug = str(character.character_class.name or '').strip().lower().replace(' ', '-')
-            inferred_subclass_slug = self._infer_subclass_slug(character)
+            class_slug = subclass_slug_for(character.character_class.name)
+            class_json = load_class_content(class_slug)
+            inferred_subclass_slug = self._infer_subclass_slug(character, class_json)
+            eligible, _ = validate_subclass_timing(character, class_json)
 
             self.stdout.write(
                 f'Character {character.id} ({character.name}): class_slug={class_slug} '
@@ -39,7 +48,7 @@ class Command(BaseCommand):
                 subclass_slug=inferred_subclass_slug,
                 class_content_version='2024.1',
                 subclass_content_version='2024.1' if inferred_subclass_slug else '',
-                warning_state=False,
+                warning_state=eligible and not inferred_subclass_slug,
             )
             created_count += 1
 
@@ -48,14 +57,21 @@ class Command(BaseCommand):
         else:
             self.stdout.write(self.style.SUCCESS(f'Created subclass state for {created_count} characters.'))
 
-    def _infer_subclass_slug(self, character) -> str | None:
-        features = character.features or []
-        for feature in features:
+    def _infer_subclass_slug(self, character, class_json) -> str | None:
+        candidates = set()
+        for feature in character.features or []:
             if not isinstance(feature, dict):
                 continue
-            source = str(feature.get('source') or '').strip().lower()
-            if source == 'subclass':
-                name = str(feature.get('subclass_name') or feature.get('name') or '').strip()
-                if name:
-                    return name.lower().replace(' ', '-')
+            if str(feature.get('source') or '').strip().lower() != 'subclass':
+                continue
+            name = str(feature.get('subclass_name') or '').strip()
+            if not name:
+                continue
+            slug = subclass_slug_for(name)
+            definition = find_subclass_definition(class_json, slug)
+            if definition is not None and validate_subclass_definition(definition)[0]:
+                candidates.add(slug)
+
+        if len(candidates) == 1:
+            return candidates.pop()
         return None

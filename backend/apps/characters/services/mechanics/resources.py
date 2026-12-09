@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.characters.models import FeatureUsageState
@@ -75,19 +76,23 @@ def spend_feature_resource(character, state: FeatureUsageState, amount: int) -> 
     if amount <= 0:
         raise ValueError('amount must be greater than zero')
 
-    computed = compute_max_uses(character, state)
-    if state.current_uses > computed.max_uses:
-        state.current_uses = computed.max_uses
+    with transaction.atomic():
+        locked = FeatureUsageState.objects.select_for_update().get(pk=state.pk)
+        computed = compute_max_uses(character, locked)
+        if locked.current_uses > computed.max_uses:
+            locked.current_uses = computed.max_uses
 
-    if state.current_uses < amount:
-        raise RuntimeError('overspend')
+        if locked.current_uses < amount:
+            raise RuntimeError('overspend')
 
-    state.current_uses -= amount
-    state.save(update_fields=['current_uses'])
+        locked.current_uses -= amount
+        locked.save(update_fields=['current_uses'])
+
+    state.current_uses = locked.current_uses
 
     return {
-        'feature_key': state.feature_key,
-        'current_uses': state.current_uses,
+        'feature_key': locked.feature_key,
+        'current_uses': locked.current_uses,
         'max_uses': computed.max_uses,
         'spent': amount,
         'override_meta': computed.override_meta,
@@ -103,14 +108,19 @@ def apply_rest_reset(character, rest_type: str) -> None:
     elif rest_type == 'long':
         query = FeatureUsageState.objects.filter(
             character=character,
-            recharge_type__in=[FeatureUsageState.RECHARGE_LONG_REST, FeatureUsageState.RECHARGE_DAY],
+            recharge_type__in=[
+                FeatureUsageState.RECHARGE_SHORT_REST,
+                FeatureUsageState.RECHARGE_LONG_REST,
+                FeatureUsageState.RECHARGE_DAY,
+            ],
         )
     else:
         return
 
     now = timezone.now()
-    for usage_state in query:
-        computed = compute_max_uses(character, usage_state)
-        usage_state.current_uses = computed.max_uses
-        usage_state.last_reset_at = now
-        usage_state.save(update_fields=['current_uses', 'last_reset_at'])
+    with transaction.atomic():
+        for usage_state in query.select_for_update():
+            computed = compute_max_uses(character, usage_state)
+            usage_state.current_uses = computed.max_uses
+            usage_state.last_reset_at = now
+            usage_state.save(update_fields=['current_uses', 'last_reset_at'])

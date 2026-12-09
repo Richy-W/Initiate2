@@ -1,3 +1,7 @@
+import json
+from pathlib import Path
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework import status
@@ -7,6 +11,13 @@ from apps.characters.models import Character, FeatureUsageState
 from apps.content.models import Background, CharacterClass, Species
 
 User = get_user_model()
+
+FIXTURE_PATH = Path(__file__).resolve().parent / 'fixtures' / 'subclass-extensibility-fixture.json'
+
+
+def load_fixture():
+    with FIXTURE_PATH.open('r', encoding='utf-8') as fp:
+        return json.load(fp)
 
 
 class SubclassExtensibilityTests(TestCase):
@@ -61,23 +72,27 @@ class SubclassExtensibilityTests(TestCase):
         )
         character = self._make_character(fighter_class, level=7)
 
-        resp = self.client.post(
-            f'/api/v1/characters/{character.id}/subclass/',
-            {
-                'class_slug': 'fighter',
-                'subclass_slug': 'subclass-extensibility-fixture',
-                'client_confirmed_warning': True,
-            },
-            format='json',
-        )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        with mock.patch('apps.characters.views.load_class_content', return_value=load_fixture()):
+            resp = self.client.post(
+                f'/api/v1/characters/{character.id}/subclass/',
+                {
+                    'class_slug': 'fighter',
+                    'subclass_slug': 'arcane-vanguard',
+                    'client_confirmed_warning': True,
+                },
+                format='json',
+            )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        state = FeatureUsageState.objects.get(character=character, feature_key='subclass:vanguard_reserve')
+        self.assertEqual(state.current_uses, 2)
+        self.assertEqual(state.recharge_type, FeatureUsageState.RECHARGE_SHORT_REST)
 
     def test_each_baseline_class_has_at_least_one_selectable_subclass_fixture_pattern(self):
         # This test verifies the extensibility fixture file is well-formed and
         # loadable via the shared subclass service without touching core code.
-        from apps.characters.services.mechanics.subclass import load_class_content, find_subclass_definition
+        from apps.characters.services.mechanics.subclass import find_subclass_definition
 
-        content = load_class_content('subclass-extensibility-fixture')
+        content = load_fixture()
         self.assertIn('subclasses', content)
 
         definition = find_subclass_definition(content, 'arcane-vanguard')

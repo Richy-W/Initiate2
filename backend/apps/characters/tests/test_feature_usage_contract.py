@@ -139,3 +139,11 @@ class FeatureUsageContractTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         state.refresh_from_db()
         self.assertEqual(state.current_uses, 3)
+
+
+class ArmorFormulaTests(TestCase):
+    def test_negative_dex_modifier_formula(self):
+        from apps.characters.services.mechanics.armor import _evaluate_formula
+
+        self.assertEqual(_evaluate_formula('13+dex', 8), 12)
+        self.assertEqual(_evaluate_formula('13+dex', 14), 15)

@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from apps.characters.services.mechanics.features import append_unique_feature
 from apps.characters.services.mechanics.grants import apply_lineage_spell_grants
+from apps.characters.services.mechanics.resources import compute_max_uses
+from apps.characters.services.mechanics.subclass import load_class_content, validate_subclass_timing
 from apps.characters.services.mechanics.derived_stats import build_derived_stat_snapshot
 
 
@@ -154,11 +156,7 @@ class FeatureUsageStateSerializer(serializers.ModelSerializer):
         ]
 
     def get_max_uses(self, obj):
-        # Foundational implementation: default to override value or current uses.
-        override_payload = obj.override_payload or {}
-        if isinstance(override_payload, dict) and 'max_uses' in override_payload:
-            return int(override_payload.get('max_uses') or 0)
-        return int(obj.current_uses or 0)
+        return compute_max_uses(obj.character, obj).max_uses
 
 
 class GrantedSpellStateSerializer(serializers.ModelSerializer):
@@ -262,12 +260,14 @@ class CharacterDetailSerializer(CharacterSerializer):
     def get_subclass_state(self, obj):
         state = getattr(obj, 'subclass_state', None)
         if not state:
+            class_slug = str(obj.character_class.name or '').strip().lower().replace(' ', '-')
+            eligible, _ = validate_subclass_timing(obj, load_class_content(class_slug))
             return {
-                'class_slug': str(obj.character_class.name or '').strip().lower().replace(' ', '-'),
+                'class_slug': class_slug,
                 'subclass_slug': None,
                 'class_content_version': '',
                 'subclass_content_version': '',
-                'warning_state': False,
+                'warning_state': eligible,
             }
         return CharacterSubclassStateSerializer(state).data
 

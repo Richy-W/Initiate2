@@ -15,11 +15,18 @@ def build_derived_stat_snapshot(character) -> dict:
         for slot in equipped_items.values()
     )
 
+    shield_bonus = 0
+    for slot in equipped_items.values():
+        equipment = (slot or {}).get('equipment', {}) or {}
+        if equipment.get('equipment_type') == 'shield':
+            shield_bonus += int(equipment.get('armor_class') or 0)
+
     armor_resolution = resolve_natural_armor(
         character,
         base_armor_class=character.calculated_armor_class,
         wearing_armor=has_armor_equipped,
         has_shield=has_shield_equipped,
+        shield_bonus=shield_bonus,
     )
 
     spellcasting = (character.character_class.spellcasting or {}) if character.character_class else {}

@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils.text import slugify
@@ -30,6 +31,7 @@ from apps.characters.services.mechanics.subclass import (
     backfill_subclass_resources,
     find_subclass_definition,
     load_class_content,
+    validate_subclass_definition,
     validate_subclass_timing,
 )
 from .pdf_export import render_character_sheet_pdf
@@ -208,6 +210,17 @@ class CharacterViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        definition_ok, definition_message = validate_subclass_definition(subclass_definition)
+        if not definition_ok:
+            return Response(
+                {
+                    'code': 'invalid_subclass_definition',
+                    'message': definition_message,
+                    'field_errors': {'subclass_slug': [definition_message]},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         subclass_state, _ = CharacterSubclassState.objects.get_or_create(
             character=character,
             defaults={'class_slug': class_slug},
@@ -306,10 +319,16 @@ class CharacterViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            amount = int(amount)
-        except (TypeError, ValueError):
+        if amount is None:
             amount = 0
+        elif isinstance(amount, bool) or not isinstance(amount, int):
+            if isinstance(amount, str) and amount.strip().lstrip('-').isdigit():
+                amount = int(amount)
+            else:
+                return Response(
+                    {'code': 'invalid_resource_spend', 'message': 'amount must be an integer.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         state = FeatureUsageState.objects.filter(character=character, feature_key=feature_key).first()
         if not state:
@@ -335,8 +354,10 @@ class CharacterViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            state.override_payload = override_payload
-            state.save(update_fields=['override_payload'])
+            with transaction.atomic():
+                state = FeatureUsageState.objects.select_for_update().get(pk=state.pk)
+                state.override_payload = override_payload
+                state.save(update_fields=['override_payload'])
 
         if amount < 0:
             return Response(

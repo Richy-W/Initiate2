@@ -32,6 +32,26 @@ def _iter_unlock_spells(spell_progression: dict, character_level: int) -> Iterab
                 yield unlock_level, normalized
 
 
+def _persisted_variant(character: Character) -> str:
+    prefix = f"{str(character.species.name or '').strip()} Variant:".lower()
+    for feature in character.features or []:
+        if not isinstance(feature, dict):
+            continue
+        name = str(feature.get('name') or '').strip()
+        if name.lower().startswith(prefix):
+            return name[len(prefix):].strip().lower()
+    return ''
+
+
+def _is_cantrip(spell_name: str, unlock_level: int) -> bool:
+    from apps.content.models import Spell
+
+    spell = Spell.objects.filter(name__iexact=spell_name).first()
+    if spell is not None:
+        return spell.level == 0
+    return unlock_level == 1
+
+
 def apply_lineage_spell_grants(character: Character, selected_species_options: dict | None = None) -> int:
     """Apply lineage spell grants for current level and return number of new grants.
 
@@ -50,6 +70,10 @@ def apply_lineage_spell_grants(character: Character, selected_species_options: d
         return 0
 
     selected_variant = str(selected_species_options.get('variant') or '').strip().lower()
+    if not selected_variant:
+        selected_variant = _persisted_variant(character)
+    if not selected_variant and (species_payload.get('variants') or []):
+        return 0
     created_count = 0
 
     for variant in species_payload.get('variants') or []:
@@ -64,6 +88,7 @@ def apply_lineage_spell_grants(character: Character, selected_species_options: d
 
         for unlock_level, spell_name in _iter_unlock_spells(progression, character.level):
             spell_slug = _slugify(spell_name)
+            cantrip = _is_cantrip(spell_name, unlock_level)
             _, created = GrantedSpellState.objects.get_or_create(
                 character=character,
                 spell_slug=spell_slug,
@@ -72,9 +97,9 @@ def apply_lineage_spell_grants(character: Character, selected_species_options: d
                     'source_type': GrantedSpellState.SOURCE_LINEAGE,
                     'unlock_level': unlock_level,
                     'grant_version': '2024.1',
-                    'free_cast_max': 1,
+                    'free_cast_max': 0 if cantrip else 1,
                     'free_cast_used': 0,
-                    'uses_slots_when_free_cast_empty': True,
+                    'uses_slots_when_free_cast_empty': not cantrip,
                 },
             )
             if created:
